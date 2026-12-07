@@ -3,7 +3,8 @@ extends RefCounted
 ## `runtime` is the positive control: its receiver is a Variant, so `X` is looked up every access.
 ## The storage groups keep literal indexes and vary only the container's element typing; the
 ## alloc group builds a fresh 2-int struct per iteration, inline or through a create() helper,
-## against `alloc_object`, the RefCounted class StructPass replaces.
+## against `alloc_object`, the RefCounted class StructPass replaces. The node groups modify a
+## property on a node held in an untyped vs typed array, against a typed local (no array).
 
 const Lowered = preload("res://addons/_lib/gdscript_optimizer/_export_ignore/test/fixtures/struct_index/lowered.gd")
 const LoweredInner = preload("res://addons/_lib/gdscript_optimizer/_export_ignore/test/fixtures/struct_index/lowered.gd").Inner
@@ -16,6 +17,8 @@ const GROUPS = [
 	["untyped_int", "typed_int", "packed_int"],
 	["alloc_untyped", "alloc_typed", "alloc_packed", "alloc_packed_resize",
 		"create_untyped", "create_typed", "create_packed", "alloc_object"],
+	["node_untyped", "node_typed", "node_local"],
+	["mover_untyped", "mover_typed", "mover_local"],
 ]
 
 enum Slot { X, Y }
@@ -23,6 +26,10 @@ enum Slot { X, Y }
 class Local:
 	enum { X, Y }
 	enum Slot { X, Y }
+
+
+class Mover extends Node:
+	var value := 0.0
 
 
 class Obj:
@@ -245,4 +252,68 @@ static func alloc_object(n:int) -> float:
 	for i in n:
 		var a := Obj.new(i, 2)
 		total += a.x + a.y
+	return total
+
+
+static func node_untyped(n:int) -> float:
+	var node := Node2D.new()
+	var a := [node]
+	var total := 0.0
+	for i in n:
+		a[0].position.x += 0.5
+		total += a[0].position.x
+	node.free()
+	return total
+
+
+static func node_typed(n:int) -> float:
+	var node := Node2D.new()
+	var a:Array[Node2D] = [node]
+	var total := 0.0
+	for i in n:
+		a[0].position.x += 0.5
+		total += a[0].position.x
+	node.free()
+	return total
+
+
+static func node_local(n:int) -> float:
+	var node := Node2D.new()
+	var total := 0.0
+	for i in n:
+		node.position.x += 0.5
+		total += node.position.x
+	node.free()
+	return total
+
+
+static func mover_untyped(n:int) -> float:
+	var node := Mover.new()
+	var a := [node]
+	var total := 0.0
+	for i in n:
+		a[0].value += 0.5
+		total += a[0].value
+	node.free()
+	return total
+
+
+static func mover_typed(n:int) -> float:
+	var node := Mover.new()
+	var a:Array[Mover] = [node]
+	var total := 0.0
+	for i in n:
+		a[0].value += 0.5
+		total += a[0].value
+	node.free()
+	return total
+
+
+static func mover_local(n:int) -> float:
+	var node := Mover.new()
+	var total := 0.0
+	for i in n:
+		node.value += 0.5
+		total += node.value
+	node.free()
 	return total
