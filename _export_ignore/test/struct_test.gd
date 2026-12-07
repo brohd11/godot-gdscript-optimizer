@@ -97,7 +97,7 @@ static func _test_def_errors() -> void:
 	_check("error: setter", _errors(["class S:", "\tvar b", "\tvar a: int:", "\t\tset(v): pass"]), "var a: int:")
 	_check("error: signal", _errors(["class S:", "\tvar a", "\tsignal s"]), "signal s")
 	_check("error: _init logic", _errors(["class S:", "\tvar a", "\tfunc _init(v):", "\t\ta = v * 2"]), "_init may only assign")
-	_check("error: unused arg", _errors(["class S:", "\tvar a", "\tfunc _init(v, w):", "\t\ta = v"]), "w is never assigned")
+	_check("error: unused arg", _errors(["class S:", "\tvar a", "\tfunc _init(_a, w):", "\t\ta = _a"]), "w is never assigned")
 	_check("error: extends", _errors(["class S extends Node:", "\tvar a"]), "cannot extend Node")
 	_check("error: no fields", _errors(["class S:", "\tpass"]), "at least one var field")
 	_check("error: enum collision", _errors(["class S:", "\tvar a", "\tvar A"]), "both become enum A")
@@ -105,11 +105,20 @@ static func _test_def_errors() -> void:
 	_check("error: one-line class", _errors(["class S: var a"]), "one-line struct")
 	_check("error: line numbers are 1-based", _errors(["class S:", "\tvar a", "\tsignal s"]).begins_with("line 3:"), true)
 
-	var swap = _def(["class Swap:", "\tvar a", "\tvar b", "\tfunc _init(b_in, a_in):", "\t\ta = a_in", "\t\tb = b_in"])
-	_check("literal: args out of slot order", [swap.arg_slots, swap.literal_ok], [[1, 0], false])
-	var deferred = _def(["class D:", "\tvar a", "\tvar c = SOME_CONST", "\tfunc _init(a_in):", "\t\ta = a_in"])
+	_check("error: args out of field order", _errors(["class S:", "\tvar a", "\tvar b", "\tfunc _init(_b, _a):", "\t\ta = _a", "\t\tb = _b"]), "follow field declaration order")
+	_check("error: arg not named after its field", _errors(["class S:", "\tvar a", "\tfunc _init(v):", "\t\ta = v"]), "v must be named a or _a")
+	_check("error: misnamed arg reported once", _def(["class S:", "\tvar a", "\tfunc _init(v):", "\t\ta = v"]).errors.size(), 1)
+	_check("error: default shadowed by slot enum", _errors(["class S:", "\tvar base = BASE", "\tvar b"]), "field enum shadows")
+	_check("error: bare self-assignment", _errors(["class S:", "\tvar a", "\tfunc _init(a):", "\t\ta = a"]), "use self.a = a")
+	var same_name = _def(["class S:", "\tvar a", "\tvar b", "\tfunc _init(a, _b):", "\t\tself.a = a", "\t\tb = _b"])
+	_check("same-name arg with self.", [same_name.errors, same_name.arg_slots], [[], [0, 1]])
+	var gap = _def(["class S:", "\tvar a", "\tvar b = 2", "\tvar c", "\tfunc _init(_a, _c):", "\t\ta = _a", "\t\tc = _c"])
+	_check("skipped field keeps order", [gap.errors, gap.arg_slots], [[], [0, 2]])
+	var deferred = _def(["class D:", "\tvar a", "\tvar c = SOME_CONST", "\tfunc _init(_a):", "\t\ta = _a"])
 	_check("literal: non-literal default", deferred.literal_ok, false)
-	var inline = _def(["class I:", "\tvar a", "\tfunc _init(v): a = v"])
+	StructRewrite.refine_fills(deferred, func(e): return e == "SOME_CONST")
+	_check("literal: refined default", deferred.literal_ok, true)
+	var inline = _def(["class I:", "\tvar a", "\tfunc _init(_a): a = _a"])
 	_check("inline _init body", [inline.errors, inline.arg_slots], [[], [0]])
 
 
@@ -122,24 +131,32 @@ static func _test_type_default() -> void:
 static func _test_rewrite_sites() -> void:
 	var structs = {
 		P + ".Point": StructRewrite.parse_def(_point_lines(), 2, false, P + ".Point"),
-		P + ".Swap": _def(["class Swap:", "\tvar a", "\tvar b", "\tfunc _init(b_in, a_in):", "\t\ta = a_in", "\t\tb = b_in"], P + ".Swap"),
-		P + ".D": _def(["class D:", "\tvar a", "\tvar c = SOME_CONST", "\tfunc _init(a_in):", "\t\ta = a_in"], P + ".D"),
+		P + ".E": _def(["class E:", "\tvar a", "\tvar b", "\tfunc _init(_a, _b = LIMIT):", "\t\ta = _a", "\t\tb = _b"], P + ".E"),
+		P + ".D": _def(["class D:", "\tvar a", "\tvar c = SOME_CONST", "\tfunc _init(_a):", "\t\ta = _a"], P + ".D"),
 	}
-	var names = {"Point": P + ".Point", "Inner.Point": P + ".Point", "Swap": P + ".Swap", "D": P + ".D"}
+	var names = {"Point": P + ".Point", "Inner.Point": P + ".Point", "E": P + ".E", "D": P + ".D"}
 	var resolve = func(head:String, _line:int) -> String:
 		return names.get(head, "")
 
 	var cases = [
 		["var p: Point = Point.new(1, 2.0)", 'var p: Array = [1, 2.0, "p", null]'],
-		["var q := Point.new(1)", "var q := Point.create(1)"],
+		["var q := Point.new(1)", 'var q := [1, 1.5, "p", null]'],
 		["func f(a: Point, b: Array[Point]) -> Point:", "func f(a: Array, b: Array[Array]) -> Array:"],
 		["var d: Dictionary[Inner.Point, Point] = {}", "var d: Dictionary[Array, Array] = {}"],
 		["var r = x as Point", "var r = x as Array"],
 		['var s = "Point.new(1, 2)" # Point.new(3)', 'var s = "Point.new(1, 2)" # Point.new(3)'],
 		["var n = Point.new(Point.new(1, 2).size(), 3)", 'var n = [[1, 2, "p", null].size(), 3, "p", null]'],
-		["var m = Point.new(", "var m = Point.create("],
-		["\t1, 2)", "\t1, 2)"],
-		["var w = Swap.new(1, 2)", "var w = Swap.create(1, 2)"],
+		["var m = Point.new(", 'var m = [1, 2, "p", null'],
+		["\t1, 2)", "\t]"],
+		["var k = Point.new(", 'var k = [3, 1.5, "p", null'],
+		["\t3 # only arg", "\t # only arg"],
+		["\t).x", "\t].x"],
+		["var o = Point.new(Point.new(", 'var o = [[5, 6, "p", null], 7, "p", null'],
+		["\t5, 6), 7)", "\t]"],
+		["var u = Point.new(1, Point.new(", 'var u = [1, [2, 3, "p", null], "p", null'],
+		["\t2, 3))", "\t]"],
+		["var w = E.new(1)", "var w = E.create(1)"],
+		["var v = E.new(1, 2)", "var v = [1, 2]"],
 		["var e = D.new(1)", "var e = D.create(1)"],
 		["if p is Point: pass", "if p is Point: pass"],
 		["var i: int = 0", "var i: int = 0"],
@@ -153,7 +170,8 @@ static func _test_rewrite_sites() -> void:
 	for i in cases.size():
 		_check("site: " + cases[i][0], result.lines[i], cases[i][1])
 	_check("site: `is` on a struct is an error", result.errors.size(), 1)
-	_check("site: error names the line", _has(result.errors, "line 12:"), true)
+	var is_line = cases.map(func(c): return c[0]).find("if p is Point: pass") + 1
+	_check("site: error names the line", _has(result.errors, "line %d:" % is_line), true)
 
 	var replay = Array(source)
 	_check("replay: no misses", StructRewrite.apply_ops(replay, result.ops), [])

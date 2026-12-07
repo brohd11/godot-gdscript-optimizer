@@ -18,8 +18,8 @@ class References:
 	var event:Signal
 	var external:External
 	var inner:External.Inner
-	func _init(p:Payload = null) -> void:
-		payload = p
+	func _init(_payload:Payload = null) -> void:
+		payload = _payload
 
 static func scalar() -> Array:
 	var payload := Payload.new()
@@ -60,14 +60,14 @@ static func external_reads(record:References) -> int:
 #! struct
 class Child:
 	var value:int
-	func _init(v:int) -> void:
-		value = v
+	func _init(_value:int) -> void:
+		value = _value
 
 #! struct
 class Parent:
 	var child:Child
-	func _init(c:Child) -> void:
-		child = c
+	func _init(_child:Child) -> void:
+		child = _child
 
 static func nested() -> int:
 	return nested_read(Parent.new(Child.new(17)))
@@ -79,8 +79,8 @@ static func nested_read(record:Parent) -> int:
 #! struct
 class ExternalRecord:
 	var payload:External.Inner
-	func _init(p:External.Inner) -> void:
-		payload = p
+	func _init(_payload:External.Inner) -> void:
+		payload = _payload
 
 static func constructor_reference() -> int:
 	var record := ExternalRecord.new(External.Inner.new())

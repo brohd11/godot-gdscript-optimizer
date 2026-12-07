@@ -259,7 +259,14 @@ func _immutable(expression:String) -> bool:
 			return true
 		if expression.ends_with("()") and expression.trim_suffix("()") in ["Array", "Dictionary", "Callable", "Signal", "PackedByteArray", "PackedInt32Array", "PackedInt64Array", "PackedFloat32Array", "PackedFloat64Array", "PackedStringArray", "PackedVector2Array", "PackedVector3Array", "PackedVector4Array", "PackedColorArray"]:
 			return true
-	var tokens:Array = _types.parser.CodeEditParser.LambdaScanner._tokens(expression)
+	return scope_free(expression, _types.parser.CodeEditParser.LambdaScanner)
+
+
+## Whether `expression` means the same in any scope and evaluates without effects: literals and
+## built-in value constants/constructors over such inputs (`Vector2.ZERO`, `Color(1, 0, 0)`).
+## `scanner` is the parser's LambdaScanner.
+static func scope_free(expression:String, scanner) -> bool:
+	var tokens:Array = scanner._tokens(expression)
 	if tokens.is_empty():
 		return false
 	for index in tokens.size():

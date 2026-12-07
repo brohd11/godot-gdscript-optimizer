@@ -38,7 +38,7 @@ static func run_tests() -> Dictionary:
 				if script.forced() != (2 if inline_mode == "off" else 3):
 					failures.append(label + ": explicit substitute permission missing")
 				var body := text.split("static func values(")[1].split("\nstatic func")[0]
-				for name:String in ["Excluded.new()", "Behavioral.new()", "Reflected.new()", "excluded(input)"]:
+				for name:String in ["Excluded.new()", "Behavioral.new()", "Reflected.new()", "Misnamed.new(input)", "excluded(input)"]:
 					if not body.contains(name):
 						failures.append(label + ": excluded or unsupported candidate changed: " + name)
 				if body.contains("automatic(input)") != (inline_mode != "auto") or body.contains("tagged(input)") != (inline_mode == "off"):

@@ -7,8 +7,8 @@ class Pair:
 	var left: int
 	var right := "r"
 
-	func _init(l: int) -> void:
-		left = l
+	func _init(_left: int) -> void:
+		left = _left
 
 
 static func make(v: int) -> Pair:

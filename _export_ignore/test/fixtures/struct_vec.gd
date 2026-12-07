@@ -6,6 +6,6 @@ extends RefCounted
 var x: float
 var y: float
 
-func _init(px: float, py: float) -> void:
-	x = px
-	y = py
+func _init(_x: float, _y: float) -> void:
+	x = _x
+	y = _y

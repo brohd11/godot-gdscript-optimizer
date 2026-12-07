@@ -74,6 +74,14 @@ reference and Variant fields, but retains constructor and usage checks. Automati
 classes with unsupported Object operations or untyped/unresolved escapes remain objects.
 Candidates are removed and revalidated before any edits are emitted.
 
+Each `_init` argument is named after the field it sets, `_x` (`x = _x`) or `x`
+(`self.x = x`), and arguments follow field declaration order. Field and argument
+defaults must not name a slot enum (`var base = BASE`). Violations are preflight errors
+for tagged structs; automatic candidates stay objects. Constructors lower to array
+literals, including omitted defaults and multi-line calls. Line counts are preserved.
+`create()` remains for defaults that might resolve differently at the call site; built-in
+value constants such as `Vector2.ZERO` qualify for inlining.
+
 Scalar replacement and typed-local field reads are always attempted for selected structs.
 Scalar replacement removes nonescaping local allocations whose fields have representable
 types and defaults. Aliases, reassignment, whole-value uses, captures, coroutine lifetimes,

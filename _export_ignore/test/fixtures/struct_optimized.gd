@@ -4,9 +4,9 @@ extends RefCounted
 class Point:
 	var x: float
 	var y := 2
-	func _init(a: float, b: int = 2) -> void:
-		x = a
-		y = b
+	func _init(_x: float, _y: int = 2) -> void:
+		x = _x
+		y = _y
 
 #! struct
 class Values:
@@ -43,12 +43,31 @@ class Dynamic:
 	var item = 1
 
 #! struct
-class Reordered:
+class Ordered:
 	var first: int
 	var second: int
-	func _init(b: int, a: int) -> void:
-		first = a
-		second = b
+	func _init(_first: int, _second: int) -> void:
+		first = _first
+		second = _second
+
+#! struct
+class Defaults:
+	var a: int
+	var b: int
+	var offset := Vector2.ZERO
+	var tint := Color(1, 0.5, 0)
+	func _init(_a: int, _b: int = 5) -> void:
+		a = _a
+		b = _b
+
+#! struct
+class Scoped:
+	var base := LIMIT
+	var extra: int
+	func _init(_extra: int) -> void:
+		extra = _extra
+
+const LIMIT = 4
 
 static var events: Array = []
 
@@ -79,8 +98,36 @@ static func next(value: int) -> int:
 
 static func ordering() -> Array:
 	events.clear()
-	var point := Reordered.new(next(7), next(8))
-	return [point.first, point.second, events.duplicate()]
+	var point := Ordered.new(next(7), next(8))
+	var second := second_of(Ordered.new(next(9), next(10)))
+	return [point.first, point.second, second, events.duplicate()]
+
+static func second_of(ordered: Ordered) -> int:
+	return ordered.second
+
+static func sum_of(d: Defaults) -> float:
+	return d.a + d.b + d.offset.x + d.tint.g
+
+static func scoped_total(s: Scoped) -> int:
+	return s.base + s.extra
+
+static func defaults() -> Array:
+	events.clear()
+	return [sum_of(Defaults.new(next(1))), sum_of(Defaults.new(2, next(3))), scoped_total(Scoped.new(6)), events.duplicate()]
+
+static func multiline() -> Array:
+	events.clear()
+	var total := sum_of(Defaults.new(
+		next(3), # comment between args
+		next(4)))
+	var point := Point.new(
+		2.0,
+		5)
+	var nested := second_of(Ordered.new(
+		next(1),
+		int(sum_of(Defaults.new(
+			next(2))))))
+	return [total, point.x, point.y, nested, events.duplicate()]
 
 static func alias() -> float:
 	var point := Point.new(3.0)

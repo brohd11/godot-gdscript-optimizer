@@ -2,8 +2,8 @@ extends RefCounted
 
 class Automatic:
 	var value:int
-	func _init(input:int = 3) -> void:
-		value = input
+	func _init(_value:int = 3) -> void:
+		value = _value
 
 #! struct
 class Tagged:
@@ -24,6 +24,11 @@ class Behavioral:
 	var value:int = 8
 	func read() -> int:
 		return value
+
+class Misnamed:
+	var value:int
+	func _init(input:int) -> void:
+		value = input
 
 class Reflected:
 	var value:int = 9
@@ -71,8 +76,9 @@ static func values(input:int) -> Array:
 	var e := VariantFields.new()
 	var f := Behavioral.new()
 	var g := Reflected.new()
+	var h := Misnamed.new(input)
 	var result := branch(input)
-	return [a.value, b.value, c.value, d.items[0], e.value, f.read(), g.get("value"), automatic(input), tagged(input), excluded(input), result]
+	return [a.value, b.value, c.value, d.items[0], e.value, f.read(), g.get("value"), h.value, automatic(input), tagged(input), excluded(input), result]
 
 static func effectful() -> int:
 	effects = 0

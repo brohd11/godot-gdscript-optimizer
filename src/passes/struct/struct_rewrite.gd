@@ -16,7 +16,8 @@ static var _variant_types:Dictionary = {}
 
 #region Definition
 
-## {class_path, fields:[{name, enum, type, default, fill, line}], args:[{name, text}], arg_slots,
+## {class_path, fields:[{name, enum, type, default, fill, fill_ok, line}],
+## args:[{name, text, default, default_ok}], arg_slots,
 ## body_start, body_end, indent, literal_ok, errors}. `target` is the class line, or for a
 ## whole-file struct any header line. Errors are "line N: message".
 static func parse_def(lines:PackedStringArray, target:int, is_file:bool, class_path:String) -> Dictionary:
@@ -109,7 +110,9 @@ static func _parse_init(code:String, line:int, def:Dictionary, assigns:Array) ->
 		if am == null:
 			def.errors.append(_err(line, "unreadable _init argument: " + arg_text))
 			continue
-		def.args.append({"name": am.get_string("name"), "text": arg_text})
+		var default := am.get_string("default").strip_edges()
+		def.args.append({"name": am.get_string("name"), "text": arg_text, "default": default,
+			"default_ok": default != "" and _rx("literal").search(default) != null})
 
 	var tail = code.substr(close + 1).strip_edges()
 	if tail.begins_with("->"):
@@ -125,12 +128,12 @@ static func _add_assign(code:String, line:int, assigns:Array, errors:Array) -> v
 	if am == null:
 		errors.append(_err(line, "_init may only assign fields from its arguments: " + code))
 	else:
-		assigns.append([am.get_string("field"), am.get_string("arg"), line])
+		assigns.append([am.get_string("field"), am.get_string("arg"), line, am.get_string("self") != ""])
 
 
-## Maps _init args onto slots and decides what fills the rest. A site can only be inlined as a
-## literal when args already land in slot order (evaluation order is kept) and every other slot
-## fills with a literal - a default naming something in the struct's scope means nothing elsewhere.
+## Maps _init args onto slots and decides what fills the rest. Args must be named after their field
+## (`f` or `_f`) and listed in field order, so a literal keeps the call's evaluation order. A slot
+## fill or omitted-arg default inlines only when it means the same at the site (refine_fills()).
 static func _resolve_slots(def:Dictionary, target:int, assigns:Array) -> void:
 	var errors:Array = def.errors
 	if def.fields.is_empty():
@@ -152,6 +155,7 @@ static func _resolve_slots(def:Dictionary, target:int, assigns:Array) -> void:
 	def.arg_slots.resize(def.args.size())
 	def.arg_slots.fill(-1)
 	var slot_taken = {}
+	var misnamed = {}
 	for a in assigns:
 		if not slots.has(a[0]):
 			errors.append(_err(a[2], "%s is not a field" % a[0]))
@@ -161,20 +165,56 @@ static func _resolve_slots(def:Dictionary, target:int, assigns:Array) -> void:
 			errors.append(_err(a[2], "field %s is assigned twice" % a[0]))
 		elif def.arg_slots[arg_index[a[1]]] != -1:
 			errors.append(_err(a[2], "argument %s is assigned twice" % a[1]))
+		elif a[1] != a[0] and a[1] != "_" + a[0]:
+			errors.append(_err(a[2], "_init argument %s must be named %s or _%s" % [a[1], a[0], a[0]]))
+			misnamed[a[1]] = true
+		elif a[1] == a[0] and not a[3]:
+			errors.append(_err(a[2], "`%s = %s` assigns the argument to itself; use self.%s = %s" % [a[0], a[0], a[0], a[0]]))
+			misnamed[a[1]] = true
 		else:
 			def.arg_slots[arg_index[a[1]]] = slots[a[0]]
 			slot_taken[slots[a[0]]] = true
 	for k in def.args.size():
-		if def.arg_slots[k] == -1:
+		if def.arg_slots[k] == -1 and not misnamed.has(def.args[k].name):
 			errors.append(_err(target, "_init argument %s is never assigned to a field" % def.args[k].name))
-		elif k > 0 and def.arg_slots[k] <= def.arg_slots[k - 1]:
-			def.literal_ok = false
+		elif def.arg_slots[k] != -1 and k > 0 and def.arg_slots[k] <= def.arg_slots[k - 1]:
+			errors.append(_err(target, "_init arguments must follow field declaration order (%s)" % def.args[k].name))
 
 	for idx in def.fields.size():
 		var field:Dictionary = def.fields[idx]
 		field.fill = field.default if field.default != "" else type_default(field.type)
-		if not slot_taken.has(idx) and _rx("literal").search(field.fill) == null:
-			def.literal_ok = false
+		field.fill_ok = slot_taken.has(idx) or _rx("literal").search(field.fill) != null
+		_check_enum_shadow(field.fill, field.line, enums, errors)
+	for arg:Dictionary in def.args:
+		_check_enum_shadow(arg.default, target, enums, errors)
+	_update_literal_ok(def)
+
+
+## create() lives beside the slot enum, so a default naming e.g. an outer `BASE` would read slot BASE.
+static func _check_enum_shadow(text:String, line:int, enums:Dictionary, errors:Array) -> void:
+	if text == "":
+		return
+	var mask = _string_mask(text)
+	for m in _rx("word").search_all(text):
+		if mask[m.get_start()] == 0 and enums.has(m.get_string()) and (m.get_start() == 0 or text[m.get_start() - 1] != "."):
+			errors.append(_err(line, "default `%s` names %s, which the field enum shadows" % [text, m.get_string()]))
+			return
+
+
+## Upgrades fills and defaults the literal regex rejected but `inlinable` accepts (built-in value
+## constants such as `Vector2.ZERO`); the pass supplies it because it needs the parser.
+static func refine_fills(def:Dictionary, inlinable:Callable) -> void:
+	for field:Dictionary in def.fields:
+		if not field.fill_ok and inlinable.call(field.fill):
+			field.fill_ok = true
+	for arg:Dictionary in def.args:
+		if not arg.default_ok and arg.default != "" and inlinable.call(arg.default):
+			arg.default_ok = true
+	_update_literal_ok(def)
+
+
+static func _update_literal_ok(def:Dictionary) -> void:
+	def.literal_ok = def.fields.all(func(f): return f.fill_ok)
 
 
 ## What an unassigned typed var holds before anything writes it.
@@ -214,6 +254,19 @@ static func build_body(def:Dictionary) -> PackedStringArray:
 	])
 
 
+## The literal a constructor given `given` args lowers to, or "" when create() must stay: a fill
+## or omitted-arg default that would not mean the same at the site.
+static func _literal_for(def:Dictionary, given:Array) -> String:
+	if not def.literal_ok or given.size() > def.args.size():
+		return ""
+	var values = given.duplicate()
+	for k in range(given.size(), def.args.size()):
+		if not def.args[k].default_ok:
+			return ""
+		values.append(def.args[k].default)
+	return "[%s]" % ", ".join(_slot_values(def, values))
+
+
 static func _slot_values(def:Dictionary, arg_values:Array) -> Array:
 	var values = []
 	for idx in def.fields.size():
@@ -235,21 +288,134 @@ static func rewrite_lines(lines:PackedStringArray, resolve:Callable, structs:Dic
 	var ops = {}
 	var errors = []
 	var state = {"quote": "", "depth": 0, "cont": false}
+	var string_lines = {}
+	var pending = {} # line -> [{head, def}] constructors whose args continue on later lines
 	for i in lines.size():
 		var in_string = state.quote != ""
 		var comment_idx = TagRegistry.scan_code(lines[i], state)
 		if in_string:
+			string_lines[i] = true
 			continue
 		var code = lines[i].substr(0, comment_idx) if comment_idx > -1 else lines[i]
 		var line_ops = []
-		code = _rewrite_constructors(code, i, resolve, structs, line_ops)
+		var open_sites = []
+		code = _rewrite_constructors(code, i, resolve, structs, line_ops, open_sites)
+		if not open_sites.is_empty():
+			pending[i] = open_sites
 		_check_is(code, i, resolve, structs, errors)
 		code = _rewrite_hints(code, i, resolve, structs, line_ops)
 		if line_ops.is_empty():
 			continue
 		out[i] = code + (lines[i].substr(comment_idx) if comment_idx > -1 else "")
 		ops[i] = line_ops
+	# Bottom-up, so a multi-line constructor nested in another's args is already a literal.
+	var starts = pending.keys()
+	starts.sort()
+	starts.reverse()
+	for i:int in starts:
+		for site:Dictionary in pending[i]:
+			_rewrite_multiline(out, ops, i, site, string_lines)
 	return {"lines": out, "ops": ops, "errors": errors}
+
+
+## A constructor whose args span lines lowers to `[` on its first line, blanked middle lines and `]`
+## where `)` was, so the line count holds and anything after `)` still continues the expression.
+## Falls back to create() when the args cannot be read or a default cannot be inlined.
+static func _rewrite_multiline(out:PackedStringArray, ops:Dictionary, line:int, site:Dictionary,
+		string_lines:Dictionary) -> void:
+	var code = _code_of(out[line])
+	var mask = _string_mask(code)
+	var start = -1
+	var open = -1
+	for m in _rx("new").search_all(code): # rightmost unclosed spelling: inner sites go first
+		if mask[m.get_start()] == 0 and m.get_string("head") == site.head and _find_close(code, mask, m.get_end() - 1) == -1:
+			start = m.get_start()
+			open = m.get_end() - 1
+	if start == -1:
+		return
+	var segments = [code.substr(open + 1)]
+	var close_line = -1
+	var close_col = -1
+	var depth = _depth_change(segments[0])
+	var i = line + 1
+	while i < out.size() and not string_lines.has(i):
+		var next = _code_of(out[i])
+		var next_mask = _string_mask(next)
+		for j in next.length():
+			if next_mask[j] == 1:
+				continue
+			if next[j] in "([{":
+				depth += 1
+			elif next[j] in ")]}":
+				if depth == 0:
+					close_col = j
+					break
+				depth -= 1
+		if close_col != -1:
+			close_line = i
+			segments.append(next.substr(0, close_col))
+			break
+		segments.append(next)
+		i += 1
+
+	var literal = ""
+	if close_line != -1:
+		var given = _split_args(_join_segments(segments)).filter(func(a): return a != "")
+		literal = _literal_for(site.def, given)
+	# Ops span from the first code character: `head.new(` alone may also spell an enclosing site.
+	var lead = _indent_of(code)
+	var before = code.substr(lead, start - lead)
+	if literal == "":
+		_record_op(out, ops, line, code.substr(lead), before + "%s.%s(" % [site.head, CREATE_FUNC] + code.substr(open + 1))
+		return
+	_record_op(out, ops, line, code.substr(lead), before + literal.trim_suffix("]"))
+	for k in range(line + 1, close_line):
+		var middle = _code_of(out[k]).strip_edges()
+		if middle != "":
+			_record_op(out, ops, k, middle, "")
+	var last = _code_of(out[close_line])
+	var last_lead = _indent_of(last)
+	_record_op(out, ops, close_line, last.substr(last_lead, close_col + 1 - last_lead), "]")
+
+
+## Joins arg text cut at line ends; a space survives only where two words would otherwise fuse.
+static func _join_segments(segments:Array) -> String:
+	var joined = ""
+	for segment:String in segments:
+		var part = segment.strip_edges()
+		if part == "":
+			continue
+		if joined != "" and _is_ident_char(joined[-1]) and _is_ident_char(part[0]):
+			joined += " "
+		joined += part
+	return joined
+
+
+## Net bracket depth of code text, ignoring brackets inside strings.
+static func _depth_change(code:String) -> int:
+	var mask = _string_mask(code)
+	var depth = 0
+	for j in code.length():
+		if mask[j] == 0:
+			if code[j] in "([{":
+				depth += 1
+			elif code[j] in ")]}":
+				depth -= 1
+	return depth
+
+
+static func _code_of(raw:String) -> String:
+	var comment_idx = TagRegistry.scan_code(raw, {"quote": "", "depth": 0, "cont": false})
+	return raw.substr(0, comment_idx) if comment_idx > -1 else raw
+
+
+## Applies one op to `out` the way apply_ops() will replay it, and records it.
+static func _record_op(out:PackedStringArray, ops:Dictionary, line:int, from:String, to:String) -> void:
+	var idx = code_match(out[line], from)
+	if idx == -1:
+		return
+	out[line] = out[line].substr(0, idx) + to + out[line].substr(idx + from.length())
+	ops.get_or_add(line, []).append([from, to])
 
 
 ## Replays rewrite_lines() ops onto `lines` in place; returns what could not be found.
@@ -281,7 +447,8 @@ static func code_match(code:String, text:String, offset:int = 0) -> int:
 
 ## Innermost first, so a constructor nested in another's args is already an array when the outer
 ## one splits its args.
-static func _rewrite_constructors(code:String, line:int, resolve:Callable, structs:Dictionary, line_ops:Array) -> String:
+static func _rewrite_constructors(code:String, line:int, resolve:Callable, structs:Dictionary, line_ops:Array,
+		open_sites:Array = []) -> String:
 	var limit = code.length()
 	while true:
 		var mask = _string_mask(code)
@@ -303,18 +470,14 @@ static func _rewrite_constructors(code:String, line:int, resolve:Callable, struc
 		var open = best.get_end() - 1
 		var head = best.get_string("head")
 		var close = _find_close(code, mask, open)
-		var from:String
-		var to:String
-		if close == -1: # args continue on the next line, which create() takes as they are
-			from = code.substr(start, open + 1 - start)
-			to = "%s.%s(" % [head, CREATE_FUNC]
-		else:
-			from = code.substr(start, close + 1 - start)
-			var given = _split_args(code.substr(open + 1, close - open - 1))
-			if def.literal_ok and given.size() == def.args.size():
-				to = "[%s]" % ", ".join(_slot_values(def, given))
-			else:
-				to = "%s.%s%s" % [head, CREATE_FUNC, code.substr(open, close + 1 - open)]
+		if close == -1: # args continue on later lines: rewrite_lines() handles it after the loop
+			open_sites.append({"head": head, "def": def})
+			limit = start
+			continue
+		var from = code.substr(start, close + 1 - start)
+		var to = _literal_for(def, _split_args(code.substr(open + 1, close - open - 1)))
+		if to == "":
+			to = "%s.%s%s" % [head, CREATE_FUNC, code.substr(open, close + 1 - open)]
 		code = code.substr(0, start) + to + code.substr(start + from.length())
 		line_ops.append([from, to])
 		limit = start
@@ -1048,9 +1211,10 @@ static func _rx(key:String) -> RegEx:
 			"var": r"^var\s+(?<name>\w+)\s*(?::\s*(?<type>[\w.\[\], ]+?))?\s*(?:(?<op>:?=)\s*(?<default>.+?))?\s*$",
 			"func": r"^(?:static\s+)?func\s+(?<name>\w+)\s*\(",
 			"arg": r"^(?<name>\w+)\s*(?::\s*(?<type>[^=]+?))?\s*(?:(?<op>:?=)\s*(?<default>.+?))?\s*$",
-			"assign": r"^(?:self\.)?(?<field>\w+)\s*=\s*(?<arg>\w+)$",
+			"assign": r"^(?<self>self\.)?(?<field>\w+)\s*=\s*(?<arg>\w+)$",
 			"extends": r"(?:^|\s)extends\s+(?<name>\S+)",
 			"annotation": r"^@\w+(?:\(.*\))?$",
+			"word": r"[A-Za-z_]\w*",
 			"new": r"(?<![\w.])(?<head>" + _CHAIN + r")\.new\(",
 			"is": r"\bis\s+(?<chain>" + _CHAIN + ")",
 			"hint": r"(?<pre>->\s*|\bas\s+|\b\w+\s*:\s*)(?<chain>" + _CHAIN + r")(?![\w.(\[])",

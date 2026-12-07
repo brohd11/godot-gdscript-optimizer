@@ -77,6 +77,8 @@ func prepare(sources:Dictionary, context) -> Dictionary:
 					for err:String in def.errors:
 						errors.append("%s %s" % [source, err])
 				continue
+			var scanner = types.parser.CodeEditParser.LambdaScanner
+			StructRewrite.refine_fills(def, func(expression:String) -> bool: return StructOptimize.scope_free(expression, scanner))
 			def.file = source
 			def.key = key
 			def.explicit = entry.explicit
